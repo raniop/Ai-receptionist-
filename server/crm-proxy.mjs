@@ -583,6 +583,10 @@ function statusFor(name) {
 // is never cleared (a missed hang-up event) expires after 3 hours.
 const PRESENCE_FILE = new URL("./presence.json", import.meta.url);
 const PRESENCE_BUSY_MAX_MS = 3 * 60 * 60_000;
+// The office-PC poller refreshes every ~2s, so a presence push older than this means
+// the poller stopped reporting for that person. Stale data must NOT pin anyone busy or
+// away (a stale "dnd" once kept the whole team away for a day) - treat it as unknown.
+const PRESENCE_STALE_MS = 30 * 60_000;
 const presenceKey = MCP_AUTH_TOKEN_FOR_PRESENCE();
 function MCP_AUTH_TOKEN_FOR_PRESENCE() {
   const t = process.env.MCP_AUTH_TOKEN;
@@ -599,6 +603,7 @@ function presenceFor(name) {
   const email = agentEmail(name);
   const p = email && presence[email];
   if (!p) return null;
+  if (Date.now() - p.at > PRESENCE_STALE_MS) return null; // poller stopped reporting -> unknown, don't pin
   if (p.state === "busy") return Date.now() - p.at < PRESENCE_BUSY_MAX_MS ? "busy" : null;
   if (p.state === "dnd") return "away";
   return null;
@@ -709,7 +714,12 @@ async function pbxPresenceFor(name) {
   if (e.ex_dnd && e.ex_dnd !== "no") return "away";
   const st = String(e.st_state ?? "").toUpperCase();
   if (PBX_BUSY.has(st)) return "busy";
-  if (st === "UNAVAILABLE" || st === "INVALID") return "away"; // phone offline
+  // This tenant's PBX reports UNAVAILABLE/INVALID for EVERY extension, even during
+  // work hours when people are at their desks (device-state hints are not published
+  // for these extensions). So it means "unknown", NOT "phone offline" - treating it
+  // as away once made the whole team look unavailable and Dalit took a message for
+  // everyone. Only a positive INUSE/BUSY (on a call) or PBX-side DND is a real signal.
+  if (st === "UNAVAILABLE" || st === "INVALID") return null;
   return "available";
 }
 
