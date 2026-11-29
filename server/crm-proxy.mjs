@@ -364,7 +364,9 @@ const STAFF = [
   { email: "hadar@ophirins.co.il", ext: "204", did: "0732721101", aliases: ["הדר", "hadar"] },
   { email: "rani@ophirins.co.il", ext: "205", did: "0732721110", aliases: ["רני", "rani"] },
   { email: "gilad@ophirins.co.il", aliases: ["גלעד", "כרמונה", "gilad", "carmona"] },
-  { email: "ophir@ophirins.co.il", ext: "200", did: "0732721111", aliases: ["שיראל", "shirel", "secretary", "מזכיר"] },
+  // Noa is the front desk (ext 200). She replaced Shirel, who left - same seat, same
+  // mailbox (ophir@), same desk line. "shirel"/"secretary" stay as resolving aliases.
+  { email: "ophir@ophirins.co.il", ext: "200", did: "0732721111", aliases: ["נועה", "noa", "secretary", "מזכיר", "שיראל", "shirel"] },
   // Two Orits: only the full name matches, so a bare "Orit" falls back to the office.
   { email: "orit_o@ophirins.co.il", ext: "201", did: "0732721118", aliases: ["אורית אופיר", "orit ophir", "orit ofir"] },
   { email: "orit_c@ophirins.co.il", ext: "209", did: "0732721116", aliases: ["אורית כהן", "orit cohen"] },
@@ -736,13 +738,13 @@ async function liveStatusOf(name) {
 }
 
 // Default escalation (Rani's rule): a caller who did NOT name a specific employee is
-// routed to Rani; if Rani is not free, connect them to Shirel. Only these two - a
-// generic request never spreads to the rest of the team.
+// routed to Rani; if Rani is not free, connect them to Noa (front desk, ext 200 -
+// replaced Shirel). Only these two - a generic request never spreads to the rest.
 const DEFAULT_PRIMARY = "rani@ophirins.co.il";
-const DEFAULT_FALLBACK = ["שיראל"];
+const DEFAULT_FALLBACK = ["נועה"];
 // For an URGENT caller ("I need someone now") we skip the questions and connect them
 // to the FIRST free person anywhere, in this priority order.
-const URGENT_CHAIN = ["רני", "שיראל", "אלי", "הדר", "רונה", "אורית אופיר", "אורית כהן", "כרמית"];
+const URGENT_CHAIN = ["רני", "נועה", "אלי", "הדר", "רונה", "אורית אופיר", "אורית כהן", "כרמית"];
 function isUrgentRequest(name) {
   return /anyone|urgent|דחוף/i.test(String(name || "")) && !agentEmail(name);
 }
@@ -756,12 +758,14 @@ async function sendMonitorCopies(recipientEmails, msg, forDisplay) {
   }
 }
 // Gilad is mostly out of the office and has no desk phone: never route a caller to him.
-// A request for Gilad becomes the default request (Rani, then Shirel).
+// A request for Gilad becomes the default request (Rani, then Noa).
 function routedAgent(name) {
   return agentEmail(name) === "gilad@ophirins.co.il" ? "Rani Ophir" : name;
 }
 // The English name each transfer destination is labelled with in the xAI console, so
-// transfer_to matches a real transfer_call destination.
+// transfer_to matches a real transfer_call destination. (ophir@ keeps the label
+// "Shirel" to match the existing console destination, which dials ext 200 - now Noa's
+// seat. It is an internal routing key only; the caller hears the Hebrew name below.)
 const AGENT_LABEL = {
   "rani@ophirins.co.il": "Rani Ophir", "eli@ophirins.co.il": "Eli Ophir",
   "hadar@ophirins.co.il": "Hadar Gilad", "gilad@ophirins.co.il": "Gilad Carmona",
@@ -772,10 +776,10 @@ const AGENT_LABEL = {
 function canonicalName(name) {
   return AGENT_LABEL[agentEmail(name)] ?? String(name || "").trim();
 }
-// Hebrew first name, so Dalit says "שיראל" (not the English "Shirel" -> "שירל").
+// Hebrew first name Dalit says out loud. ophir@ (front desk, ext 200) is now נועה.
 const AGENT_HE = {
   "rani@ophirins.co.il": "רני", "eli@ophirins.co.il": "אלי", "hadar@ophirins.co.il": "הדר",
-  "gilad@ophirins.co.il": "גלעד", "ophir@ophirins.co.il": "שיראל", "orit_o@ophirins.co.il": "אורית אופיר",
+  "gilad@ophirins.co.il": "גלעד", "ophir@ophirins.co.il": "נועה", "orit_o@ophirins.co.il": "אורית אופיר",
   "orit_c@ophirins.co.il": "אורית כהן", "rona@ophirins.co.il": "רונה", "carmit@ophirins.co.il": "כרמית",
 };
 function sayName(name) {
@@ -807,7 +811,7 @@ async function pickTransferTarget(primaryName, callerPhone) {
   const capReached = distinctTries(callerPhone) >= 2;
   const usable = async (name) => !triedRecently(callerPhone, name) && (await liveStatusOf(name)) === "available";
   if (!capReached && (await usable(primaryName))) return { target: canonicalName(primaryName), primaryStatus };
-  // Only a generic request (Rani) falls back - to Shirel, nobody else.
+  // Only a generic request (Rani) falls back - to Noa, nobody else.
   if (!capReached && isDefaultRequest(primaryName)) {
     for (const cand of DEFAULT_FALLBACK) {
       if (agentKey(cand) === agentKey(primaryName)) continue;
@@ -1120,19 +1124,19 @@ async function runMcpTool(name, a = {}) {
       return answerQuote(a);
     case "check_agent_status": {
       a = { ...a, agent_name: routedAgent(a.agent_name) }; // a request for Gilad -> Rani
-      // An unknown name (a typo, or someone who left like Sigal/Maytal) is NOT a real
-      // transfer destination - treat it as a generic request so it goes to Rani/Shirel.
+      // An unknown name (a typo, or someone who left like Shirel/Sigal/Maytal) is NOT a
+      // real transfer destination - treat it as a generic request so it goes to Rani/Noa.
       if (!isUrgentRequest(a.agent_name) && !agentEmail(a.agent_name)) a = { ...a, agent_name: "Rani Ophir" };
       // The office clock is decided here; the model got open/closed wrong.
       const office = officeStatus();
       if (!office.office_open)
         return { ...office, status: "office_closed", transfer_to: null, instruction: "Do NOT transfer. Tell the caller the office is closed, take their details and send the staff member a message; say they will get back to the caller on the next business day." };
       // On vacation: the person the caller asked for is away for a while. Cover with
-      // Shirel, then Eli - never route to the person on vacation.
+      // Noa, then Eli - never route to the person on vacation.
       const vacUntil = onVacation(agentEmail(a.agent_name));
       if (vacUntil) {
         const backDMY = vacUntil.split("-").reverse().join("/");
-        for (const cand of ["שיראל", "אלי"]) {
+        for (const cand of ["נועה", "אלי"]) {
           if (onVacation(agentEmail(cand)) || triedRecently(a.caller_phone, cand)) continue;
           if ((await liveStatusOf(cand)) === "available") {
             recordTransfer(a.caller_phone, a.agent_name, cand);
@@ -1212,7 +1216,7 @@ async function runMcpTool(name, a = {}) {
       if (!pv.ok) return { ok: false, emailed: false, error: BAD_PHONE_MSG };
       a = { ...a, caller_phone: pv.phone, agent_name: routedAgent(a.agent_name) }; // Gilad -> Rani
       // Send to the person asked for AND anyone this caller was bounced from, so after
-      // Rani and Shirel both missed the call, both of them get the callback request.
+      // Rani and Noa both missed the call, both of them get the callback request.
       const recipients = new Map(); // email -> display name
       const addRecipient = (nm) => { const e = agentEmail(nm); if (e && !recipients.has(e)) recipients.set(e, nm); };
       addRecipient(a.agent_name);
